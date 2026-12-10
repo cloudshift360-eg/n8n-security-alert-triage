@@ -1,0 +1,228 @@
+{
+  "name": "Security Alert Triage (Teams + Sheets)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "security-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "c1a10000-0001-4a1b-9c1d-000000000001",
+      "name": "Security Alert Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "6f2d9a51-7c3e-4b8a-9d21-8a4f0b6c1e11",
+      "notes": "Entry point. Send alerts here as JSON with at least alert_id, title and severity."
+    },
+    {
+      "parameters": {
+        "operation": "removeItemsSeenInPreviousExecutions",
+        "logic": "removeItemsWithAlreadySeenKeyValues",
+        "dedupeValue": "={{ $json.body.alert_id || $json.body.id || (($json.body.title || 'untitled') + '|' + ($json.body.host || 'unknown') + '|' + ($json.body.detected_at || '')) }}",
+        "options": {
+          "historySize": 1000
+        }
+      },
+      "id": "c1a10000-0002-4a1b-9c1d-000000000002",
+      "name": "De-duplicate Alerts",
+      "type": "n8n-nodes-base.removeDuplicates",
+      "typeVersion": 2,
+      "position": [220, 0],
+      "notes": "Drops any alert whose key was seen in a previous execution."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalise an incoming security alert into one fixed shape and derive severity fields.\n// Required: alert_id, title, severity. Everything else is optional.\nconst results = [];\n\nfor (const item of $input.all()) {\n  const raw = item.json.body && typeof item.json.body === 'object' ? item.json.body : item.json;\n\n  const severityRaw = raw.severity !== undefined && raw.severity !== null ? String(raw.severity).trim().toLowerCase() : '';\n  let severity = 'unknown';\n  const asNumber = Number(severityRaw);\n\n  if (severityRaw !== '' && !Number.isNaN(asNumber)) {\n    if (asNumber >= 9) severity = 'critical';\n    else if (asNumber >= 7) severity = 'high';\n    else if (asNumber >= 4) severity = 'medium';\n    else severity = 'low';\n  } else if (severityRaw !== '') {\n    if (['critical', 'high', 'medium', 'low', 'info'].includes(severityRaw)) severity = severityRaw;\n    else if (severityRaw === 'severe') severity = 'critical';\n    else if (severityRaw === 'warning' || severityRaw === 'warn') severity = 'medium';\n    else severity = 'unknown';\n  }\n\n  const alertId = raw.alert_id !== undefined && raw.alert_id !== null ? String(raw.alert_id) : '';\n  const title = raw.title !== undefined && raw.title !== null && String(raw.title) !== '' ? String(raw.title) : 'Untitled alert';\n\n  results.push({\n    json: {\n      alert_id: alertId,\n      title: title,\n      severity: severity,\n      notify_teams: severity === 'critical' || severity === 'high',\n      source: raw.source ? String(raw.source) : 'unknown',\n      host: raw.host ? String(raw.host) : '',\n      detected_at: raw.detected_at ? String(raw.detected_at) : '',\n      description: raw.description ? String(raw.description) : '',\n      raw_severity: severityRaw,\n      logged_at: new Date().toISOString()\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "c1a10000-0003-4a1b-9c1d-000000000003",
+      "name": "Normalise and Enrich Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0],
+      "notes": "Maps any severity label or CVSS score onto critical/high/medium/low/info/unknown and fills defaults."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-critical-0001",
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "critical",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-high-0002",
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "high",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "c1a10000-0004-4a1b-9c1d-000000000004",
+      "name": "High or Critical?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "notes": "True branch goes to Teams and the log. False branch goes to the log only."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "REPLACE_WITH_TEAMS_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', contentUrl: null, content: { $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', type: 'AdaptiveCard', version: '1.4', body: [{ type: 'TextBlock', size: 'Medium', weight: 'Bolder', wrap: true, text: '[' + $json.severity.toUpperCase() + '] ' + $json.title }, { type: 'FactSet', facts: [{ title: 'Alert ID', value: $json.alert_id || 'n/a' }, { title: 'Source', value: $json.source }, { title: 'Host', value: $json.host || 'n/a' }, { title: 'Detected', value: $json.detected_at || 'n/a' }, { title: 'Description', value: $json.description || 'n/a' }] }] } }] }) }}",
+        "options": {}
+      },
+      "id": "c1a10000-0005-4a1b-9c1d-000000000005",
+      "name": "Notify Teams",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, -120],
+      "notes": "Posts an Adaptive Card to a Teams incoming webhook. Replace the URL placeholder."
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Alerts",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "c1a10000-0006-4a1b-9c1d-000000000006",
+      "name": "Log Alert to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1100, 0],
+      "notes": "Appends one row per alert. Replace the sheet id, set the tab name, and pick your Google Sheets credential."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'accepted', alert_id: $json.alert_id, severity: $json.severity, teams_notified: $json.notify_teams }) }}",
+        "options": {}
+      },
+      "id": "c1a10000-0007-4a1b-9c1d-000000000007",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1320, 0],
+      "notes": "Returns the alert id, severity and whether Teams was notified."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Security Alert Webhook": {
+      "main": [
+        [
+          {
+            "node": "De-duplicate Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "De-duplicate Alerts": {
+      "main": [
+        [
+          {
+            "node": "Normalise and Enrich Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise and Enrich Alert": {
+      "main": [
+        [
+          {
+            "node": "High or Critical?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High or Critical?": {
+      "main": [
+        [
+          {
+            "node": "Notify Teams",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Alert to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Teams": {
+      "main": [
+        [
+          {
+            "node": "Log Alert to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Alert to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
