@@ -67,3 +67,7 @@ A numeric score works too: `"severity": 8.1` is logged as `high` and goes to Tea
 - It does not de-duplicate on alert content, only on the key described above. The key history is kept by n8n, so a fresh n8n instance starts with an empty history.
 - It does not retry a failed Teams post. If the Teams node errors, the workflow stops there and that alert is not written to the sheet.
 - It holds no customer data, credentials or vendor configuration.
+
+## Where this comes from
+
+This workflow is free to use. I build n8n workflows like this on Fiverr: [n8n automation workflows for IT and security teams](https://www.fiverr.com/cloudshift360/build-n8n-automation-workflows-for-your-it-and-security-team).
